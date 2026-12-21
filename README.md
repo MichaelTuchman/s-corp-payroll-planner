@@ -1,5 +1,11 @@
 # Solo S-Corp Payroll & Cash Planner
 
+## Live app
+
+[Open the payroll planner on Posit Connect Cloud](https://michaelftuchman-scp.share.connect.posit.cloud/)
+
+The hosted app deploys from `main/shiny_app`.
+
 > **Can I safely run this payroll?**
 
 That is the question this planner is built to answer.

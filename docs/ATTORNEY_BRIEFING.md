@@ -8,7 +8,8 @@ A web-based calculator that helps a one-owner S corporation (the owner is also t
 
 ## Try it out
 
-[https://michaelftuchman-s-corp-scenario-planner.share.connect.posit.cloud/](https://michaelftuchman-s-corp-scenario-planner.share.connect.posit.cloud/)
+[Open the live app from the project’s GitHub page](https://github.com/MichaelTuchman/s-corp-payroll-planner/blob/main/README.md#live-app).
+
 ## Questions for counsel
 
 1. Is the current in-app disclaimer sufficient for informal preview sharing (one link, one early tester), or is something more formal needed even at that stage?

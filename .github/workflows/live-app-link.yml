@@ -1,0 +1,35 @@
+name: Check live app link
+
+on:
+  push:
+    branches: [dev, main]
+    paths: [README.md, .github/workflows/live-app-link.yml]
+  pull_request:
+    branches: [dev, main]
+    paths: [README.md, .github/workflows/live-app-link.yml]
+  schedule:
+    - cron: '23 14 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Posit Connect Cloud app in the README
+        shell: bash
+        run: |
+          url=$(sed -n 's|^\[Open the payroll planner on Posit Connect Cloud\](\(https://[^)]*\.share\.connect\.posit\.cloud/\))$|\1|p' README.md)
+          if [[ -z "$url" || "$url" == *$'\n'* ]]; then
+            echo "::error::README.md must contain one live app link."
+            exit 1
+          fi
+          curl --fail --silent --show-error --location --retry 3 \
+            --max-time 30 --output "$RUNNER_TEMP/payroll-app.html" "$url"
+          if ! grep -Fq 'Solo S-Corp Payroll &amp; Cash Planner' "$RUNNER_TEMP/payroll-app.html"; then
+            echo "::error::The live URL did not return the payroll planner."
+            exit 1
+          fi
