@@ -313,6 +313,36 @@ r_norev <- calculate_planner(with_inputs(billing_rate = 0, additional_receipts =
 check("zero receipts -> margin is -1, not divide-by-zero", r_norev$available_cash_margin, -1)
 
 # ---------------------------------------------------------------------------
+section("Direct receipt and gross pay")
+direct <- with_inputs(total_receipt = 15700, gross_pay_dollars = GROSS)
+direct_result <- calculate_planner(direct, tax)
+check("dollar input matches the equivalent hourly paycheck", direct_result$net_paycheck, r$net_paycheck)
+check("dollar input matches the equivalent hourly cash balance", direct_result$available_cash, r$available_cash)
+
+percent <- with_inputs(total_receipt = 15700, beginning_cash = 20000, gross_pay_percent = 50)
+percent_result <- calculate_planner(percent, tax)
+check("positive receipts are the percentage basis", percent_result$gross_pay_basis, 15700)
+check("percentage input produces gross wages", percent_result$gross_wages, GROSS)
+
+reserve <- with_inputs(total_receipt = 0, beginning_cash = 20000,
+                       gross_pay_percent = 25, min_cash_reserve = 3000)
+reserve_result <- calculate_planner(reserve, tax)
+check("zero receipt uses beginning cash for the percentage", reserve_result$gross_wages, 5000)
+check("minimum operating reserve is deducted after obligations",
+      reserve_result$available_cash, 20000 - reserve_result$total_payroll_cash_requirement - 3000)
+check("reserve-funded payroll uses cash as the margin denominator",
+      reserve_result$available_cash_margin, reserve_result$available_cash / 20000)
+check("zero receipt with zero cash produces zero percentage pay",
+      calculate_planner(with_inputs(total_receipt = 0, gross_pay_percent = 25), tax)$gross_wages, 0)
+check("zero receipt with negative cash produces zero percentage pay",
+      calculate_planner(with_inputs(total_receipt = 0, beginning_cash = -20, gross_pay_percent = 25), tax)$gross_wages, 0)
+
+reserve_snapshot <- build_snapshot_row(reserve, tax, reserve_result)
+check("new snapshots record the entered percentage", reserve_snapshot[["Gross Pay (%)"]], 25)
+check("new snapshots record the dollar basis", reserve_snapshot[["Gross Pay Percentage Basis ($)"]], 20000)
+check("new snapshots record the gross pay used", reserve_snapshot[["Gross Wages ($)"]], 5000)
+
+# ---------------------------------------------------------------------------
 section("Snapshot row")
 snap <- calculate_planner(s401, tax)
 row <- build_snapshot_row(s401, tax, snap)

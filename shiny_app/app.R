@@ -34,9 +34,7 @@ first_of_current_month <- function() {
 # shows its generic red error box. Validating here shows a clear message
 # instead, for whichever field the user blanked.
 numeric_field_labels <- c(
-  billable_hours = "Planned Billable Hours",
-  billing_rate = "Billing Rate",
-  additional_receipts = "Additional Receipts",
+  total_receipt = "Total Receipt",
   beginning_cash = "Beginning LLC Cash",
   other_opex = "Other Operating Expenses",
   payroll_fees = "Payroll Service Fees",
@@ -227,14 +225,21 @@ ui <- page_sidebar(
         ),
         textInput("scenario_name", "Scenario name", value = "July planning scenario"),
         dateInput("planning_month", "Planning month", value = first_of_current_month()),
-        numericInput("billable_hours", "Planned billable hours", value = 157, min = 0),
-        numericInput("billing_rate", "Billing rate ($/hour)", value = 100, min = 0),
-        numericInput("additional_receipts", "Additional receipts ($, can be negative)", value = 0),
-        div(style = "margin-top: -10px; margin-bottom: 15px; color: #495057;", "Expected client receipts: ", strong(textOutput("expected_receipts_preview", inline = TRUE)))
+        numericInput("total_receipt", "Total receipt ($)", value = 15700, min = 0, step = 0.01)
       ),
       accordion_panel(
         "Pay & Retirement", icon = bsicons::bs_icon("piggy-bank"),
-        sliderInput("wage_rate", "Wage rate ($/hr, cannot exceed billing rate)", value = 50, min = 0, max = 100, step = 1),
+        selectInput("gross_pay_mode", "Enter total gross pay as", choices = c("Dollars" = "dollars", "Percentage" = "percent")),
+        conditionalPanel(
+          condition = "input.gross_pay_mode == 'dollars'",
+          numericInput("gross_pay_dollars", "Total gross pay ($)", value = 7850, min = 0, step = 0.01)
+        ),
+        conditionalPanel(
+          condition = "input.gross_pay_mode == 'percent'",
+          numericInput("gross_pay_percent", "Total gross pay (%)", value = 50, min = 0, max = 100, step = 0.01),
+          helpText("Uses total receipt when positive and beginning LLC cash when receipt is zero."),
+          textOutput("gross_pay_preview")
+        ),
         selectInput("retirement_plan_type", "Retirement plan", choices = c("None", "SEP-IRA", "Solo 401(k)", "SIMPLE IRA"), selected = "None"),
         conditionalPanel(
           condition = "input.retirement_plan_type == 'SEP-IRA'",
@@ -262,7 +267,7 @@ ui <- page_sidebar(
       ),
       accordion_panel(
         "Cash, Expenses & History", icon = bsicons::bs_icon("wallet2"),
-        numericInput("beginning_cash", "Beginning LLC cash ($)", value = 0),
+        numericInput("beginning_cash", "Beginning LLC cash / total cash reserve ($)", value = 0),
         numericInput("other_opex", "Other operating expenses ($)", value = 0, min = 0),
         numericInput("payroll_fees", "Payroll service fees ($)", value = 0, min = 0),
         numericInput("min_cash_reserve", "Minimum operating cash reserve ($)", value = 0, min = 0),
@@ -417,26 +422,14 @@ server <- function(input, output, session) {
     data.frame("Available Cash Margin" = ranges, "Status" = t$status, check.names = FALSE)
   }, striped = TRUE, bordered = TRUE, colnames = TRUE)
 
-  # Wage rate must never exceed billing rate, so the slider's max is tied
-  # directly to it (wage rate == billing rate is allowed).
-  observeEvent(input$billing_rate, {
-    req(!is.na(input$billing_rate))
-    new_max <- max(0, round(input$billing_rate, 2))
-    new_value <- if (is.na(input$wage_rate) || input$wage_rate > new_max) new_max else input$wage_rate
-    updateSliderInput(session, "wage_rate", max = new_max, value = new_value)
-  })
-
-  # "Reset inputs" only touches the Inputs panel, never Default Tax Rates and
-  # Limits. Billing rate is deliberately left alone (last time is a good
-  # point of departure); wage rate resets relative to whatever billing rate
-  # currently is, not a fixed number.
+  # "Reset inputs" leaves the Default Tax Rates and Limits alone.
   observeEvent(input$reset_inputs, {
     updateTextInput(session, "scenario_name", value = "")
     updateDateInput(session, "planning_month", value = first_of_current_month())
-    updateNumericInput(session, "billable_hours", value = 160)
-    billing_rate <- if (is.na(input$billing_rate)) 0 else input$billing_rate
-    updateSliderInput(session, "wage_rate", value = round(billing_rate * 0.6, 2))
-    updateNumericInput(session, "additional_receipts", value = 0)
+    updateNumericInput(session, "total_receipt", value = 15700)
+    updateSelectInput(session, "gross_pay_mode", selected = "dollars")
+    updateNumericInput(session, "gross_pay_dollars", value = 7850)
+    updateNumericInput(session, "gross_pay_percent", value = 50)
     updateNumericInput(session, "beginning_cash", value = 0)
     updateNumericInput(session, "other_opex", value = 0)
     updateNumericInput(session, "payroll_fees", value = 0)
@@ -460,10 +453,9 @@ server <- function(input, output, session) {
   inputs <- reactive({
     list(
       planning_month = input$planning_month,
-      billable_hours = input$billable_hours,
-      billing_rate = input$billing_rate,
-      wage_rate = input$wage_rate,
-      additional_receipts = input$additional_receipts,
+      total_receipt = input$total_receipt,
+      gross_pay_percent = if (identical(input$gross_pay_mode, "percent")) input$gross_pay_percent else NULL,
+      gross_pay_dollars = if (identical(input$gross_pay_mode, "dollars")) input$gross_pay_dollars else NULL,
       beginning_cash = input$beginning_cash,
       other_opex = input$other_opex,
       payroll_fees = input$payroll_fees,
@@ -520,21 +512,35 @@ server <- function(input, output, session) {
   })
 
   results <- reactive({
+    req(input$gross_pay_mode)
     active_field_labels <- c(
       numeric_field_labels,
+      if (identical(input$gross_pay_mode, "percent")) c(gross_pay_percent = "Total Gross Pay (%)")
+      else c(gross_pay_dollars = "Total Gross Pay ($)"),
       if (identical(input$retirement_plan_type, "SEP-IRA")) sep_field_labels,
       if (identical(input$retirement_plan_type, "Solo 401(k)")) solo401k_field_labels,
       if (identical(input$retirement_plan_type, "SIMPLE IRA")) simple_field_labels
     )
     for (field_id in names(active_field_labels)) {
-      validate(need(!is.na(input[[field_id]]), paste(active_field_labels[[field_id]], "should not be blank")))
+      validate(need(isTRUE(is.finite(input[[field_id]])), paste(active_field_labels[[field_id]], "should be a number")))
+    }
+    validate(need(input$total_receipt >= 0, "Total Receipt must be zero or more"))
+    if (identical(input$gross_pay_mode, "percent")) {
+      validate(need(input$gross_pay_percent >= 0 && input$gross_pay_percent <= 100,
+                    "Total Gross Pay (%) must be between 0 and 100"))
+    } else {
+      validate(need(input$gross_pay_dollars >= 0, "Total Gross Pay ($) must be zero or more"))
     }
     calculate_planner(inputs(), tax())
   })
 
   output$available_cash_out <- renderText(money(results()$available_cash))
   output$margin_out <- renderText(pct(results()$available_cash_margin))
-  output$expected_receipts_preview <- renderText(money(results()$client_receipts))
+  output$gross_pay_preview <- renderText({
+    r <- results()
+    basis <- if (r$client_receipts == 0) "beginning LLC cash" else "total receipt"
+    paste0("Gross pay: ", money(r$gross_wages), " based on ", money(r$gross_pay_basis), " in ", basis, ".")
+  })
 
   room_note <- function(room, label, maxed_out_text) {
     if (room <= 0) {
@@ -574,7 +580,7 @@ server <- function(input, output, session) {
   # instead of only showing up in a results-table number.
   observe({
     r <- results()
-    gross <- inputs()$billable_hours * inputs()$wage_rate
+    gross <- r$gross_wages
     max_pct <- if (is.na(gross) || gross <= 0) 0 else min(25, round(r$solo401k_employer_room / gross * 100, 2))
     current <- input$solo401k_employer_rate
     new_value <- if (is.na(current) || current > max_pct) max_pct else current
