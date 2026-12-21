@@ -1,5 +1,4 @@
-# Payroll and cash-planning calculations, ported 1:1 from the Planner
-# worksheet's Section 3-5 formulas (workbook/Solo_S_Corp_Payroll_Cash_Planner.xlsx).
+# Payroll and cash-planning calculations based on the Planner worksheet.
 
 # Intentionally hardcoded, not exposed as a UI input: these are the
 # product's own safety-margin policy, not a per-scenario assumption like
@@ -18,9 +17,21 @@ lookup_health_status <- function(margin) {
 }
 
 calculate_planner <- function(inputs, tax) {
-  gross_wages <- inputs$billable_hours * inputs$wage_rate
-  expected_billed_revenue <- inputs$billable_hours * inputs$billing_rate
-  client_receipts <- expected_billed_revenue + inputs$additional_receipts
+  direct_pay <- !is.null(inputs$total_receipt)
+  if (direct_pay) {
+    client_receipts <- inputs$total_receipt
+    expected_billed_revenue <- NA_real_
+    gross_pay_basis <- if (client_receipts == 0) max(0, inputs$beginning_cash) else client_receipts
+    gross_wages <- if (is.null(inputs$gross_pay_percent)) inputs$gross_pay_dollars else {
+      round(gross_pay_basis * inputs$gross_pay_percent / 100, 2)
+    }
+  } else {
+    # Preserve input compatibility for callers using the original hourly model.
+    gross_wages <- inputs$billable_hours * inputs$wage_rate
+    expected_billed_revenue <- inputs$billable_hours * inputs$billing_rate
+    client_receipts <- expected_billed_revenue + inputs$additional_receipts
+    gross_pay_basis <- NA_real_
+  }
 
   ss_taxable <- min(gross_wages, max(0, tax$ss_wage_base - inputs$ytd_wages))
   sui_taxable <- min(gross_wages, max(0, tax$sui_wage_base - inputs$ytd_wages))
@@ -166,7 +177,8 @@ calculate_planner <- function(inputs, tax) {
   cash_after_obligations <- inputs$beginning_cash + client_receipts -
     total_payroll_cash_requirement - inputs$other_opex - inputs$payroll_fees
   available_cash <- cash_after_obligations - inputs$min_cash_reserve
-  available_cash_margin <- if (client_receipts == 0) -1 else available_cash / client_receipts
+  margin_basis <- if (direct_pay) gross_pay_basis else client_receipts
+  available_cash_margin <- if (margin_basis == 0) -1 else available_cash / margin_basis
   health_status <- lookup_health_status(available_cash_margin)
 
   # Personal-interest ratios, not used elsewhere in the app's own logic.
@@ -176,6 +188,7 @@ calculate_planner <- function(inputs, tax) {
   list(
     expected_billed_revenue = expected_billed_revenue,
     client_receipts = client_receipts,
+    gross_pay_basis = gross_pay_basis,
     gross_wages = gross_wages,
     fed_withholding = fed_withholding,
     ee_ss = ee_ss,
@@ -233,8 +246,8 @@ calculate_planner <- function(inputs, tax) {
 # the workbook's "Formula basis" text.
 glossary <- data.frame(
   Term = c(
-    "Planning month", "Planned billable hours", "Billing rate", "Wage rate",
-    "Additional receipts", "Expected client receipts", "Beginning LLC cash", "Other operating expenses",
+    "Planning month", "Total receipt", "Total gross pay", "Gross pay percentage",
+    "Percentage basis", "Beginning LLC cash", "Other operating expenses",
     "Payroll service fees", "Minimum operating cash reserve", "YTD wages before this payroll",
     "Voluntary additional federal withholding",
     "Retirement plan", "SEP contribution rate", "YTD SEP contributions before this payroll",
@@ -252,7 +265,6 @@ glossary <- data.frame(
     "SEP annual contribution limit", "Solo 401(k) employee deferral limit", "Solo 401(k) catch-up limit",
     "Solo 401(k) combined contribution limit", "SIMPLE IRA employee deferral limit", "SIMPLE IRA catch-up limit",
     "SIMPLE IRA employer match rate", "SIMPLE IRA employer nonelective rate",
-    "Expected billed revenue",
     "Gross W-2 wages", "Federal income tax withheld", "Employee Social Security", "Employee Medicare",
     "Additional Medicare", "State income tax", "Local income / occupational tax",
     "Employee state unemployment", "Employee leave / disability", "Local Services Tax (LST)",
@@ -267,12 +279,11 @@ glossary <- data.frame(
   ),
   Explanation = c(
     "Labels the scenario and future register row.",
-    "Drives billed revenue and gross wages.",
-    "Converts hours into expected billed revenue.",
-    "Converts hours into gross payroll.",
-    "Cash beyond rate x hours — e.g. a prior-month collection, retainer, or advance.",
-    "Rate x hours, plus any additional receipts. Cash planning uses receipts, not only billed revenue.",
-    "Determines cash available before payroll.",
+    "Total cash receipts for this scenario.",
+    "Gross W-2 wages entered in dollars or calculated from the percentage.",
+    "Share of total receipt, or of beginning LLC cash when total receipt is zero.",
+    "Total receipt when positive. Otherwise, beginning LLC cash, with a floor of zero.",
+    "Cash on hand before the receipt and payroll. Also the percentage basis when receipt is zero.",
     "Reduces available cash.",
     "Reduces available cash.",
     "Protects the business from running too close.",
@@ -317,8 +328,7 @@ glossary <- data.frame(
     "Additional amount allowed for the SIMPLE IRA employee deferral if age 50+.",
     "Employer match rate under the Match formula — dollar-for-dollar up to this rate, capped by what the employee actually deferred. Commonly 3%, but may be reduced to as low as 1% in up to 2 of any 5 years.",
     "Flat employer contribution rate under the Nonelective formula, paid to the employee regardless of their own deferral. Commonly 2%.",
-    "Billable hours × billing rate.",
-    "Billable hours × wage rate.",
+    "Entered in dollars or calculated from the selected percentage and its basis.",
     "Gross wages × federal planning rate.",
     "Subject to annual wage base.",
     "Gross wages × Medicare rate.",
@@ -344,14 +354,14 @@ glossary <- data.frame(
     "Net paycheck + all deposits + SEP + Solo 401(k) + SIMPLE IRA contributions.",
     "Beginning cash + receipts − obligations − expenses.",
     "Cash after obligations − minimum reserve.",
-    "Available cash ÷ client receipts.",
+    "Available cash divided by total receipt, or by beginning LLC cash when receipt is zero and cash is positive. With no positive basis, the planner displays its zero-basis deficit indicator.",
     "Approximate threshold lookup (see the thresholds table above).",
     "Total payroll cash requirement ÷ gross wages — a personal-interest ratio, not used elsewhere in the app.",
     "Net paycheck ÷ gross wages — a personal-interest ratio, not used elsewhere in the app."
   ),
   "Source Info" = c(
-    "User input", "User input", "Client contract", "Owner compensation policy",
-    "User input", "Calculated", "Bank balance", "User input", "User input", "Owner policy",
+    "User input", "User input", "User input or calculated", "User input",
+    "Calculated", "Bank balance", "User input", "User input", "Owner policy",
     "Payroll records", "User input", "User input", "Owner policy", "Retirement records",
     "Owner policy", "User input", "User input", "Retirement records", "Retirement records",
     "User input", "User input", "User input", "Retirement records",
@@ -366,7 +376,7 @@ glossary <- data.frame(
     "Assumes full state credit.", "IRS Topic 759", "IRS annual limit",
     "IRS annual limit", "IRS annual limit", "IRS annual limit",
     "IRS annual limit", "IRS annual limit", "IRS Publication 15", "IRS Publication 15",
-    "Calculated", "Calculated", "Calculated", "Calculated",
+    "Calculated", "Calculated", "Calculated",
     "Calculated", "Calculated", "Calculated", "Calculated", "Calculated",
     "Calculated", "Municipal LST — enter your local amount (up to ~$52/yr).", "Calculated", "Calculated", "Calculated", "Calculated",
     "Calculated", "Calculated", "Calculated", "Calculated", "Calculated",
@@ -384,16 +394,28 @@ glossary <- data.frame(
 # are user-editable and worth keeping as a record even though they change
 # infrequently.
 build_snapshot_row <- function(inputs, tax, results) {
+  pay_inputs <- if (is.null(inputs$total_receipt)) {
+    list(
+      "Planned Billable Hours" = inputs$billable_hours,
+      "Billing Rate ($/hr)" = inputs$billing_rate,
+      "Wage Rate ($/hr)" = inputs$wage_rate,
+      "Expected Billed Revenue ($)" = results$expected_billed_revenue,
+      "Additional Receipts ($)" = inputs$additional_receipts,
+      "Expected Client Receipts ($)" = results$client_receipts
+    )
+  } else {
+    list(
+      "Total Receipt ($)" = results$client_receipts,
+      "Gross Pay Input" = if (is.null(inputs$gross_pay_percent)) "Dollars" else "Percentage",
+      "Gross Pay (%)" = if (is.null(inputs$gross_pay_percent)) NA_real_ else inputs$gross_pay_percent,
+      "Gross Pay Percentage Basis ($)" = if (is.null(inputs$gross_pay_percent)) NA_real_ else results$gross_pay_basis
+    )
+  }
   data.frame(
     "Scenario Name" = inputs$scenario_name,
     "Retirement Plan" = inputs$retirement_plan_type,
     "Month" = if (length(inputs$planning_month) == 0 || is.na(inputs$planning_month)) "" else format(inputs$planning_month, "%Y-%m"),
-    "Planned Billable Hours" = inputs$billable_hours,
-    "Billing Rate ($/hr)" = inputs$billing_rate,
-    "Wage Rate ($/hr)" = inputs$wage_rate,
-    "Expected Billed Revenue ($)" = results$expected_billed_revenue,
-    "Additional Receipts ($)" = inputs$additional_receipts,
-    "Expected Client Receipts ($)" = results$client_receipts,
+    pay_inputs,
     "Beginning LLC Cash ($)" = inputs$beginning_cash,
     "Gross Wages ($)" = results$gross_wages,
     "Federal Withholding Rate" = tax$fed_wh_rate,

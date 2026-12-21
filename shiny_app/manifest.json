@@ -1215,10 +1215,10 @@
   },
   "files": {
     "app.R": {
-      "checksum": "39a7c0e208285811fcecf3314215e252"
+      "checksum": "447584c0e19cc3f94d804fe596b10514"
     },
     "R/calculations.R": {
-      "checksum": "07165a147b2377ad6d65318d46c1d906"
+      "checksum": "5479f3341f7feb8a6fa67229a54bf558"
     },
     "VERSION": {
       "checksum": "7848ec7b16dbf1cb98d01852fc2fdd3b"
