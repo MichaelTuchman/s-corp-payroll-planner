@@ -357,6 +357,11 @@ ui <- page_sidebar(
     ),
     card(
       card_header("Employer Obligations and Cash Planning"),
+      div(
+        class = "alert alert-warning py-2 mb-2",
+        tags$strong("Year-to-date payroll warning. "),
+        "FUTA and state unemployment estimates may be overstated if you've already paid unemployment tax on wages up to the applicable annual wage base."
+      ),
       tableOutput("employer_results")
     )
   ),
