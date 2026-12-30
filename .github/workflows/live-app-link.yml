@@ -27,9 +27,36 @@ jobs:
             echo "::error::README.md must contain one live app link."
             exit 1
           fi
-          curl --fail --silent --show-error --location --retry 3 \
-            --max-time 30 --output "$RUNNER_TEMP/payroll-app.html" "$url"
-          if ! grep -Fq 'Solo S-Corp Payroll &amp; Cash Planner' "$RUNNER_TEMP/payroll-app.html"; then
+          diagnostics="$RUNNER_TEMP/payroll-link-diagnostics"
+          mkdir -p "$diagnostics"
+          curl --fail-with-body --silent --show-error --location --retry 3 \
+            --max-time 30 \
+            --dump-header "$RUNNER_TEMP/payroll-link-headers.raw" \
+            --output "$diagnostics/payroll-app.html" \
+            --write-out 'HTTP status: %{http_code}; redirects: %{num_redirects}; bytes: %{size_download}; elapsed: %{time_total}s\n' \
+            "$url" | tee "$diagnostics/request-summary.txt"
+          if ! grep -Fq 'Solo S-Corp Payroll &amp; Cash Planner' "$diagnostics/payroll-app.html"; then
             echo "::error::The live URL did not return the payroll planner."
             exit 1
           fi
+      - name: Capture response headers on failure
+        if: failure()
+        shell: bash
+        run: |
+          diagnostics="$RUNNER_TEMP/payroll-link-diagnostics"
+          if [[ -f "$RUNNER_TEMP/payroll-link-headers.raw" ]]; then
+            mkdir -p "$diagnostics"
+            # Save diagnostic headers only; omit cookies, authorization and redirect URLs.
+            awk 'tolower($0) ~ /^(http\/|content-type:|content-length:|date:|server:|cache-control:|age:|via:|x-cache:|x-cache-hits:|x-served-by:|x-correlation-id:|x-envoy-upstream-service-time:|vary:|location:|retry-after:)/ {
+              if (tolower($0) ~ /^location:/) { print "Location: [redacted]"; next }
+              print
+            }' "$RUNNER_TEMP/payroll-link-headers.raw" > "$diagnostics/response-headers.txt"
+          fi
+      - name: Upload failed live app response
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-app-link-diagnostics
+          path: ${{ runner.temp }}/payroll-link-diagnostics/
+          retention-days: 7
+          if-no-files-found: ignore
