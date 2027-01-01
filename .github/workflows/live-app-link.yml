@@ -7,8 +7,6 @@ on:
   pull_request:
     branches: [dev, main]
     paths: [README.md, .github/workflows/live-app-link.yml]
-  schedule:
-    - cron: '23 14 * * *'
 
 permissions:
   contents: read
